@@ -17,21 +17,34 @@
   body { margin: 0; background: var(--bg); color: var(--text);
          font: 16px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
          display: flex; justify-content: center; padding: 24px 16px; }
-  main { width: 100%; max-width: 440px; }
+  main { width: 100%; max-width: 720px; }
   h1 { font-size: 1.4rem; margin: 0 0 4px; }
   p.sub { margin: 0 0 20px; color: var(--muted); font-size: .9rem; }
-  ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-  a.page { display: block; background: var(--card); border: 1px solid var(--border);
+  ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  li { position: relative; min-width: 0; }
+  a.page { display: block; height: 100%; background: var(--card); border: 1px solid var(--border);
            border-radius: 14px; padding: 16px 18px; color: var(--text); text-decoration: none; }
   a.page:hover { border-color: var(--accent); }
   a.page .name { font-weight: 600; }
   a.page .desc { color: var(--muted); font-size: .85rem; margin-top: 2px; }
+  .toolbar { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+  #editBtn, .drag-handle { font: inherit; color: var(--accent); background: var(--card);
+                         border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  .drag-handle { display: none; position: absolute; top: 8px; right: 8px; touch-action: none; cursor: grab; }
+  body.editing .drag-handle { display: block; }
+  body.editing a.page { padding-top: 52px; }
+  .dragging { opacity: .5; }
+  .drop-target { outline: 2px dashed var(--accent); border-radius: 14px; }
+  .drag-handle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #orderStatus { color: var(--muted); font-size: .85rem; }
 </style>
 </head>
 <body>
 <main>
   <h1>📄 repowebs</h1>
   <p class="sub">Índice de páginas publicadas en este repositorio.</p>
+  <div class="toolbar"><button id="editBtn" type="button" aria-pressed="false">Editar</button></div>
+  <p id="editHelp" class="sub" hidden>Arrastra las asas para ordenar las webs. Con teclado, usa las flechas sobre un asa. El orden se guarda en este navegador.</p>
   <ul>
     <li><a class="page" href="limitador-carga/">
       <div class="name">⚡ Limitador de carga</div>
@@ -58,6 +71,98 @@
       <div class="desc">Listas compartidas y personal, con validación e histórico de cambios.</div>
     </a></li>
   </ul>
+  <p id="orderStatus" role="status"></p>
 </main>
+<script>
+  const list = document.querySelector('ul');
+  const editBtn = document.getElementById('editBtn');
+  const status = document.getElementById('orderStatus');
+  const storageKey = 'repowebs-page-order';
+  const pageId = item => item.querySelector('a').getAttribute('href');
+  const items = [...list.children];
+
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (raw !== null) {
+      const order = JSON.parse(raw);
+      if (!Array.isArray(order) || !order.every(id => typeof id === 'string')) {
+        throw new Error('Formato de orden no válido');
+      }
+      const remaining = new Map(items.map(item => [pageId(item), item]));
+      for (const id of order) {
+        const item = remaining.get(id);
+        if (item) { list.appendChild(item); remaining.delete(id); }
+      }
+      for (const item of remaining.values()) list.appendChild(item);
+    }
+  } catch (error) {
+    console.error('No se pudo cargar el orden de las webs.', error);
+    status.textContent = 'No se pudo cargar el orden guardado en este navegador.';
+  }
+
+  function moveItem(item, target) {
+    const current = [...list.children];
+    list.insertBefore(item, current.indexOf(item) < current.indexOf(target) ? target.nextSibling : target);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify([...list.children].map(pageId)));
+      status.textContent = 'Orden guardado en este navegador.';
+    } catch (error) {
+      console.error('No se pudo guardar el orden de las webs.', error);
+      status.textContent = 'No se pudo guardar el orden. Se perderá al recargar la página.';
+    }
+    item.querySelector('.drag-handle').focus({ preventScroll: true });
+  }
+
+  editBtn.addEventListener('click', () => {
+    const editing = document.body.classList.toggle('editing');
+    editBtn.textContent = editing ? 'Terminar edición' : 'Editar';
+    editBtn.setAttribute('aria-pressed', String(editing));
+    document.getElementById('editHelp').hidden = !editing;
+  });
+  list.addEventListener('click', event => {
+    if (document.body.classList.contains('editing')) event.preventDefault();
+  });
+
+  for (const item of items) {
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'drag-handle';
+    handle.textContent = '↕';
+    handle.setAttribute('aria-label', `Mover ${item.querySelector('.name').textContent}`);
+    handle.setAttribute('aria-describedby', 'editHelp');
+    item.appendChild(handle);
+    handle.addEventListener('keydown', event => {
+      const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2 }[event.key];
+      if (offset === undefined) return;
+      event.preventDefault();
+      const current = [...list.children];
+      const target = current[current.indexOf(item) + offset];
+      if (target) moveItem(item, target);
+    });
+
+    let target = null;
+    handle.addEventListener('pointerdown', event => {
+      if (!document.body.classList.contains('editing') || event.button !== 0) return;
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      item.classList.add('dragging');
+    });
+    handle.addEventListener('pointermove', event => {
+      if (!handle.hasPointerCapture(event.pointerId)) return;
+      if (target) target.classList.remove('drop-target');
+      const candidate = document.elementFromPoint(event.clientX, event.clientY)?.closest('li');
+      target = candidate && candidate.parentElement === list && candidate !== item ? candidate : null;
+      if (target) target.classList.add('drop-target');
+    });
+    handle.addEventListener('pointerup', event => {
+      if (handle.hasPointerCapture(event.pointerId) && target) moveItem(item, target);
+    });
+    handle.addEventListener('lostpointercapture', () => {
+      item.classList.remove('dragging');
+      if (target) target.classList.remove('drop-target');
+      target = null;
+    });
+  }
+</script>
 </body>
 </html>
