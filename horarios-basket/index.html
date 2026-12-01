@@ -49,7 +49,7 @@
   .today-badge { font-size: .9rem; font-weight: 600; color: var(--accent);
                  border: 1px solid var(--accent); border-radius: 999px; padding: 2px 8px; }
 
-  .session { border-left: 3px solid var(--border); padding: 4px 0 4px 10px; margin-bottom: 10px; }
+  .session { border-left: 3px solid var(--border); padding: 4px 0 4px 10px; margin-bottom: 10px; position: relative; }
   .session:last-child { margin-bottom: 0; }
   .session.alba { border-color: var(--alba); }
   .session.diego { border-color: var(--diego); }
@@ -82,6 +82,17 @@
              font-weight: 600; color: var(--accent); background: transparent; border: 1px dashed var(--accent);
              border-radius: 8px; cursor: pointer; }
   body.editing .add-btn { display: block; }
+
+  .cancel-btn { display: none; width: 100%; margin-top: 6px; padding: 6px; font: inherit; font-size: .95rem;
+                font-weight: 600; color: #dc2626; background: transparent; border: 1px solid #dc2626;
+                border-radius: 8px; cursor: pointer; }
+  body.editing .cancel-btn { display: block; }
+  .session.cancelled .cancel-btn { color: var(--accent); border-color: var(--accent); }
+  .session .watermark { display: none; position: absolute; inset: 0; align-items: center; justify-content: center;
+                        pointer-events: none; font-size: 2rem; font-weight: 800; letter-spacing: .1em;
+                        color: rgba(220, 38, 38, .6); transform: rotate(-8deg); text-shadow: 0 0 2px var(--card); }
+  .session.cancelled .watermark { display: flex; }
+  .session.cancelled .row-top, .session.cancelled .time, .session.cancelled .school-link { opacity: .45; }
 
   .section-title { padding: 0 16px; margin: 28px 0 8px; font-size: 1.05rem; text-align: center; }
   .time .label { color: var(--muted); font-size: 1.1rem; margin-right: 2px; }
@@ -260,7 +271,7 @@
         day.sessions.sort((a, b) => a.start.localeCompare(b.start));
         for (const s of day.sessions) {
           const div = document.createElement('div');
-          div.className = `session ${s.who}`;
+          div.className = `session ${s.who}${s.cancelled ? ' cancelled' : ''}`;
           div.innerHTML = `
             <div class="row-top">
               <select class="field-who who" data-field="who">
@@ -275,11 +286,13 @@
               <input class="field-time" type="time" value="${s.end}" data-field="end">
             </div>
             <a class="school-link" href="${mapsUrl(s.school)}" target="_blank" rel="noopener">📍 ${s.school}</a>
-            <input class="field-school" type="text" value="${s.school}" data-field="school" placeholder="Colegio">`;
+            <input class="field-school" type="text" value="${s.school}" data-field="school" placeholder="Colegio">
+            <button type="button" class="cancel-btn">${s.cancelled ? '↩️ Reactivar entrenamiento' : '🚫 Cancelar entrenamiento'}</button>
+            <div class="watermark" aria-hidden="true">CANCELADO</div>`;
           div.querySelectorAll('[data-field]').forEach(input => {
             input.addEventListener('change', () => {
               s[input.dataset.field] = input.value;
-              if (input.dataset.field === 'who') div.className = `session ${input.value}`;
+              if (input.dataset.field === 'who') div.className = `session ${input.value}${s.cancelled ? ' cancelled' : ''}`;
               if (input.dataset.field === 'school') {
                 const link = div.querySelector('.school-link');
                 link.href = mapsUrl(input.value);
@@ -287,6 +300,11 @@
               }
               saveSchedule();
             });
+          });
+          div.querySelector('.cancel-btn').addEventListener('click', () => {
+            s.cancelled = !s.cancelled;
+            saveSchedule();
+            render(false);
           });
           div.querySelector('.del-btn').addEventListener('click', () => {
             day.sessions.splice(day.sessions.indexOf(s), 1);
